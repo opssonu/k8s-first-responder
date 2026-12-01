@@ -33,7 +33,7 @@ flowchart LR
 2. **Signal Filtering**
    - Triggers strictly on `Warning` events with actionable reasons:
      - `BackOff`
-     - `OOMKilled`
+     - `OOMKilled` / `OOMKilling`
      - `FailedScheduling`
      - `Unhealthy`
      - `NodeNotReady`
@@ -86,7 +86,7 @@ k8s-first-responder/
 
 | Layer | Implementation |
 | --- | --- |
-| **Kubernetes RBAC** | `ClusterRole` grants strictly `get`, `list`, `watch` on `events`, `pods`, `pods/log`, and `nodes`. Zero access to `secrets` and zero write verbs. |
+| **Kubernetes RBAC** | `ClusterRole` grants strictly `get`, `list`, `watch` on `events`, `pods`, and `nodes`, plus `get`-only on `pods/log`. Zero access to `secrets` and zero write verbs. |
 | **Pod Security Standards** | Namespace enforces `pod-security.kubernetes.io/enforce: restricted`. |
 | **Container Hardening** | `runAsNonRoot: true` (`10001:10001`), `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, `/tmp` mounted as a `64Mi` `emptyDir`. |
 | **Probes & Graceful Exit** | Stdlib HTTP server on `:8080` serves `/healthz` (liveness) and `/readyz` (readiness). `SIGTERM` flips probes to `503` and stops the watch stream cleanly. |
@@ -115,7 +115,7 @@ All settings are injected via environment variables (managed in [k8s/configmap.y
 ## Quickstart (Local & Minikube)
 
 ### Prerequisites
-- Python 3.11+
+- Python 3.10+ (Docker image uses Python 3.11-slim)
 - Docker & Minikube (running on Linux / WSL2)
 - `kubectl`
 - *(Optional, for S3 archival)* Terraform 1.5+ and AWS CLI credentials
@@ -190,7 +190,7 @@ In production on Amazon EKS, **do not use static IAM access keys or Kubernetes S
 
 ## Sample Incident Report
 
-```markdown
+````markdown
 # Incident Report: BackOff — demo-crashloop-pod
 
 ## Incident Metadata
@@ -211,10 +211,41 @@ In production on Amazon EKS, **do not use static IAM access keys or Kubernetes S
 - **Phase:** `Running`
 - **Node:** `minikube`
 - **Pod IP:** `10.244.0.12`
+- **Start Time:** `2026-01-15T11:59:10+00:00`
 
 ### Container Statuses
 
 | Container | Image | Ready | Restarts | Current State | Last State |
 | --- | --- | --- | --- | --- | --- |
 | `flaky-app` | `busybox:1.36` | `False` | `3` | waiting (CrashLoopBackOff) | terminated (Error, exit=1) |
+
+## Node Conditions (`minikube`)
+
+| Condition | Status | Reason | Message |
+| --- | --- | --- | --- |
+| `MemoryPressure` | `False` | `KubeletHasSufficientMemory` | kubelet has sufficient memory available |
+| `DiskPressure` | `False` | `KubeletHasNoDiskPressure` | kubelet has no disk pressure |
+| `PIDPressure` | `False` | `KubeletHasSufficientPID` | kubelet has sufficient PID available |
+| `Ready` | `True` | `KubeletReady` | kubelet is posting ready status |
+
+## Recent Pod Events
+
+| Last Seen | Type | Reason | Count | Message |
+| --- | --- | --- | --- | --- |
+| `2026-01-15T11:59:58+00:00` | `Warning` | `BackOff` | `3` | Back-off restarting failed container flaky-app in pod demo-crashloop-pod |
+
+## Container Logs
+
+### Container: `flaky-app`
+
+#### Current Logs
+```text
+(logs unavailable: HTTP 400)
 ```
+
+#### Previous Logs
+```text
+2026-01-15T11:59:42Z INFO starting flaky-app...
+2026-01-15T11:59:42Z ERROR failed to connect to upstream database (ECONNREFUSED)
+```
+````

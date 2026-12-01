@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
+
+_BACKTICK_RUN_RE = re.compile(r"`+")
 
 
 def format_json_report(bundle: dict[str, Any]) -> str:
@@ -26,6 +29,44 @@ def _format_state_summary(state: dict[str, Any]) -> str:
     return "unknown"
 
 
+def _escape_md_cell(value: Any) -> str:
+    """Sanitize a value for safe rendering inside a Markdown table cell."""
+    if value is None:
+        return ""
+    text = str(value).replace("\r\n", "\n").replace("\r", "\n").replace("\n", " ")
+    return text.replace("|", "\\|")
+
+
+def _render_fenced_block(content: str, lang: str = "text") -> list[str]:
+    """Render a fenced code block using a fence longer than any backtick run in content."""
+    body = (content or "").rstrip()
+    runs = _BACKTICK_RUN_RE.findall(body)
+    fence_len = max((len(run) for run in runs), default=0) + 1
+    fence = "`" * max(3, fence_len)
+    return [f"{fence}{lang}", body, fence]
+
+
+def _render_container_table(heading: str, containers: list[dict[str, Any]]) -> list[str]:
+    """Render a Markdown table for container or init container statuses."""
+    lines: list[str] = [
+        heading,
+        "",
+        "| Container | Image | Ready | Restarts | Current State | Last State |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for cs in containers:
+        lines.append(
+            f"| `{_escape_md_cell(cs.get('name'))}` "
+            f"| `{_escape_md_cell(cs.get('image'))}` "
+            f"| `{cs.get('ready')}` "
+            f"| `{cs.get('restart_count', 0)}` "
+            f"| {_escape_md_cell(_format_state_summary(cs.get('state') or {}))} "
+            f"| {_escape_md_cell(_format_state_summary(cs.get('last_state') or {}))} |"
+        )
+    lines.append("")
+    return lines
+
+
 def format_markdown_report(bundle: dict[str, Any]) -> str:
     """Render a human-readable Markdown incident triage report."""
     incident_id = bundle.get("incident_id", "unknown")
@@ -43,14 +84,14 @@ def format_markdown_report(bundle: dict[str, Any]) -> str:
         "",
         "| Field | Value |",
         "| --- | --- |",
-        f"| **Incident ID** | `{incident_id}` |",
-        f"| **Collected At** | `{collected_at}` |",
-        f"| **Namespace** | `{event.get('namespace') or 'cluster'}` |",
-        f"| **Target** | `{event.get('kind', 'Unknown')}/{event.get('name', 'unknown')}` |",
-        f"| **Reason** | `{event.get('reason', 'Unknown')}` |",
-        f"| **Event Type** | `{event.get('type', 'Warning')}` |",
+        f"| **Incident ID** | `{_escape_md_cell(incident_id)}` |",
+        f"| **Collected At** | `{_escape_md_cell(collected_at)}` |",
+        f"| **Namespace** | `{_escape_md_cell(event.get('namespace') or 'cluster')}` |",
+        f"| **Target** | `{_escape_md_cell(event.get('kind', 'Unknown'))}/{_escape_md_cell(event.get('name', 'unknown'))}` |",
+        f"| **Reason** | `{_escape_md_cell(event.get('reason', 'Unknown'))}` |",
+        f"| **Event Type** | `{_escape_md_cell(event.get('type', 'Warning'))}` |",
         f"| **Count** | `{event.get('count', 1)}` |",
-        f"| **Message** | {event.get('message') or '(none)'} |",
+        f"| **Message** | {_escape_md_cell(event.get('message') or '(none)')} |",
         "",
     ]
 
@@ -70,26 +111,13 @@ def format_markdown_report(bundle: dict[str, Any]) -> str:
                 ]
             )
 
+            init_containers = pod.get("init_containers") or []
+            if init_containers:
+                lines.extend(_render_container_table("### Init Container Statuses", init_containers))
+
             containers = pod.get("containers") or []
             if containers:
-                lines.extend(
-                    [
-                        "### Container Statuses",
-                        "",
-                        "| Container | Image | Ready | Restarts | Current State | Last State |",
-                        "| --- | --- | --- | --- | --- | --- |",
-                    ]
-                )
-                for cs in containers:
-                    lines.append(
-                        f"| `{cs.get('name')}` "
-                        f"| `{cs.get('image')}` "
-                        f"| `{cs.get('ready')}` "
-                        f"| `{cs.get('restart_count', 0)}` "
-                        f"| {_format_state_summary(cs.get('state') or {})} "
-                        f"| {_format_state_summary(cs.get('last_state') or {})} |"
-                    )
-                lines.append("")
+                lines.extend(_render_container_table("### Container Statuses", containers))
 
     if node:
         lines.extend([f"## Node Conditions (`{node.get('name', 'unknown')}`)", ""])
@@ -107,10 +135,10 @@ def format_markdown_report(bundle: dict[str, Any]) -> str:
                 )
                 for cond_type, details in conditions.items():
                     lines.append(
-                        f"| `{cond_type}` "
-                        f"| `{details.get('status')}` "
-                        f"| `{details.get('reason') or ''}` "
-                        f"| {details.get('message') or ''} |"
+                        f"| `{_escape_md_cell(cond_type)}` "
+                        f"| `{_escape_md_cell(details.get('status'))}` "
+                        f"| `{_escape_md_cell(details.get('reason') or '')}` "
+                        f"| {_escape_md_cell(details.get('message') or '')} |"
                     )
                 lines.append("")
             else:
@@ -126,11 +154,11 @@ def format_markdown_report(bundle: dict[str, Any]) -> str:
         )
         for ev in pod_events:
             lines.append(
-                f"| `{ev.get('last_timestamp') or 'N/A'}` "
-                f"| `{ev.get('type') or ''}` "
-                f"| `{ev.get('reason') or ''}` "
+                f"| `{_escape_md_cell(ev.get('last_timestamp') or 'N/A')}` "
+                f"| `{_escape_md_cell(ev.get('type') or '')}` "
+                f"| `{_escape_md_cell(ev.get('reason') or '')}` "
                 f"| `{ev.get('count', 1)}` "
-                f"| {ev.get('message') or ''} |"
+                f"| {_escape_md_cell(ev.get('message') or '')} |"
             )
         lines.append("")
 
@@ -142,14 +170,10 @@ def format_markdown_report(bundle: dict[str, Any]) -> str:
                     f"### Container: `{container_name}`",
                     "",
                     "#### Current Logs",
-                    "```text",
-                    (container_logs.get("current") or "").rstrip(),
-                    "```",
+                    *_render_fenced_block(container_logs.get("current") or ""),
                     "",
                     "#### Previous Logs",
-                    "```text",
-                    (container_logs.get("previous") or "").rstrip(),
-                    "```",
+                    *_render_fenced_block(container_logs.get("previous") or ""),
                     "",
                 ]
             )

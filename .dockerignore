@@ -1,0 +1,13 @@
+.git
+.gitignore
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+tests/
+k8s/
+terraform/
+demos/
+GEMINI.md
+README.md
+Makefile

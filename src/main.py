@@ -25,6 +25,7 @@ ACTIONABLE_REASONS: frozenset[str] = frozenset(
     {
         "BackOff",
         "OOMKilled",
+        "OOMKilling",
         "FailedScheduling",
         "Unhealthy",
         "NodeNotReady",
@@ -88,6 +89,14 @@ def parse_watched_namespaces(raw: str | None) -> set[str]:
     if not raw:
         return set()
     return {ns.strip() for ns in raw.split(",") if ns.strip()}
+
+
+def _env_int(name: str, default: int) -> int:
+    """Parse an integer environment variable, falling back to default when unset or blank."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return int(raw.strip())
 
 
 def extract_actionable_event(
@@ -352,12 +361,12 @@ def main() -> int:
     configure_logging()
 
     watched_namespaces = parse_watched_namespaces(os.getenv("WATCH_NAMESPACES"))
-    cooldown_seconds = int(os.getenv("COOLDOWN_SECONDS", str(DEFAULT_COOLDOWN_SECONDS)))
-    incident_dir = os.getenv("INCIDENT_DIR", DEFAULT_INCIDENT_DIR)
+    cooldown_seconds = _env_int("COOLDOWN_SECONDS", DEFAULT_COOLDOWN_SECONDS)
+    incident_dir = os.getenv("INCIDENT_DIR", DEFAULT_INCIDENT_DIR).strip() or DEFAULT_INCIDENT_DIR
     s3_bucket = os.getenv("S3_BUCKET", "").strip()
-    s3_prefix = os.getenv("S3_PREFIX", "incidents").strip()
-    tail_lines = int(os.getenv("LOG_TAIL_LINES", str(DEFAULT_LOG_TAIL_LINES)))
-    health_port = int(os.getenv("HEALTH_PORT", str(DEFAULT_HEALTH_PORT)))
+    s3_prefix = os.getenv("S3_PREFIX", "incidents").strip() or "incidents"
+    tail_lines = _env_int("LOG_TAIL_LINES", DEFAULT_LOG_TAIL_LINES)
+    health_port = _env_int("HEALTH_PORT", DEFAULT_HEALTH_PORT)
 
     logger.info(
         "Starting First-Responder Operator (namespaces=%s, cooldown=%ss, incident_dir=%s, s3_bucket=%s, health_port=%s)",

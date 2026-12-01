@@ -114,7 +114,7 @@ def collect_pod_events(
     try:
         event_list = v1.list_namespaced_event(
             namespace=namespace,
-            field_selector=f"involvedObject.name={pod_name}",
+            field_selector=f"involvedObject.name={pod_name},involvedObject.kind=Pod",
         )
     except ApiException as exc:
         logger.warning(
@@ -203,9 +203,10 @@ def collect_diagnostics(
 ) -> dict[str, Any]:
     """Collect a full diagnostic triage bundle for an actionable Warning event."""
     collected_at = datetime.now(timezone.utc)
-    namespace = event_info.get("namespace") or "default"
+    raw_namespace = event_info.get("namespace") or ""
     target_name = event_info.get("name") or "unknown"
     target_kind = event_info.get("kind") or "Pod"
+    namespace = raw_namespace if target_kind == "Node" else (raw_namespace or "default")
     reason = event_info.get("reason") or "Unknown"
 
     incident_id = _build_incident_id(collected_at, namespace, target_name, reason)
@@ -261,10 +262,28 @@ def collect_diagnostics(
             }
 
             container_names: list[str] = []
-            if pod.spec and pod.spec.containers:
-                container_names = [c.name for c in pod.spec.containers]
-            elif container_statuses:
-                container_names = [cs["name"] for cs in container_statuses]
+            seen_containers: set[str] = set()
+
+            def _add_container_name(cname: str | None) -> None:
+                if cname and cname not in seen_containers:
+                    seen_containers.add(cname)
+                    container_names.append(cname)
+
+            spec_init = getattr(pod.spec, "init_containers", None) if pod.spec else None
+            if spec_init:
+                for c in spec_init:
+                    _add_container_name(c.name)
+            else:
+                for cs in init_container_statuses:
+                    _add_container_name(cs["name"])
+
+            spec_containers = getattr(pod.spec, "containers", None) if pod.spec else None
+            if spec_containers:
+                for c in spec_containers:
+                    _add_container_name(c.name)
+            else:
+                for cs in container_statuses:
+                    _add_container_name(cs["name"])
 
             for container_name in container_names:
                 bundle["logs"][container_name] = {

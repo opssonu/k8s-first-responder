@@ -24,7 +24,7 @@ logs: ## Tail operator logs in-cluster
 	kubectl -n $(NAMESPACE) logs -f deployment/first-responder
 
 reports: ## List incident reports written inside the operator pod
-	kubectl -n $(NAMESPACE) exec deployment/first-responder -- ls -la /tmp/incidents
+	kubectl -n $(NAMESPACE) exec deployment/first-responder -- sh -c 'ls -la /tmp/incidents 2>/dev/null || echo "No incident reports yet."'
 
 trigger-oom: ## Deploy a pod that deliberately triggers OOMKilled
 	kubectl apply -f demos/oom-pod.yaml

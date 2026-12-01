@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 import urllib.error
@@ -15,12 +16,13 @@ from unittest.mock import MagicMock, patch
 from kubernetes import config as k8s_config
 from kubernetes.client.exceptions import ApiException
 
-from src.collector import collect_diagnostics, fetch_container_logs
+from src.collector import collect_diagnostics, collect_pod_events, fetch_container_logs
 from src.main import (
     ACTIONABLE_REASONS,
     FirstResponderOperator,
     HealthServer,
     TTLCache,
+    _env_int,
     extract_actionable_event,
     load_kube_client,
 )
@@ -183,10 +185,19 @@ class TestEventFiltering(unittest.TestCase):
         self.assertIsNone(extract_actionable_event(_make_event(event_type="Warning", reason="Pulling")))
 
     def test_accepts_all_actionable_reasons(self) -> None:
+        self.assertIn("OOMKilling", ACTIONABLE_REASONS)
         for reason in ACTIONABLE_REASONS:
             info = extract_actionable_event(_make_event(reason=reason))
             self.assertIsNotNone(info)
             self.assertEqual(info["reason"], reason)
+
+    def test_env_int_handles_unset_and_blank_values(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(_env_int("COOLDOWN_SECONDS", 300), 300)
+        with patch.dict(os.environ, {"COOLDOWN_SECONDS": "   "}, clear=True):
+            self.assertEqual(_env_int("COOLDOWN_SECONDS", 300), 300)
+        with patch.dict(os.environ, {"COOLDOWN_SECONDS": "120"}, clear=True):
+            self.assertEqual(_env_int("COOLDOWN_SECONDS", 300), 120)
 
     def test_namespace_filtering_allows_node_events(self) -> None:
         watched = {"prod"}
@@ -260,6 +271,103 @@ class TestCollectorReporterSink(unittest.TestCase):
         bundle = collect_diagnostics(v1, event_info)
         self.assertIn('"incident_id"', format_json_report(bundle))
         self.assertIn("(no previous container logs available)", format_markdown_report(bundle))
+
+    def test_node_not_ready_uses_cluster_namespace_and_collects_node(self) -> None:
+        v1 = _make_mock_v1()
+        event_info = extract_actionable_event(
+            _make_event(kind="Node", name="minikube", namespace="", reason="NodeNotReady")
+        )
+        assert event_info is not None
+        bundle = collect_diagnostics(v1, event_info)
+
+        self.assertIn("_cluster_minikube_NodeNotReady", bundle["incident_id"])
+        self.assertIsNone(bundle["pod"])
+        self.assertEqual(bundle["node"]["name"], "minikube")
+        v1.read_node.assert_called_once_with(name="minikube")
+
+    def test_collect_pod_events_scopes_by_kind_pod(self) -> None:
+        v1 = _make_mock_v1()
+        collect_pod_events(v1, "default", "oom-demo")
+        v1.list_namespaced_event.assert_called_once_with(
+            namespace="default",
+            field_selector="involvedObject.name=oom-demo,involvedObject.kind=Pod",
+        )
+
+    def test_init_containers_collected_and_rendered(self) -> None:
+        v1 = _make_mock_v1()
+        now = datetime(2026, 1, 15, 12, 0, 0, tzinfo=timezone.utc)
+        pod = v1.read_namespaced_pod.return_value
+        pod.spec.init_containers = [SimpleNamespace(name="init-db")]
+        pod.status.init_container_statuses = [
+            SimpleNamespace(
+                name="init-db",
+                image="busybox:1.36",
+                ready=False,
+                restart_count=1,
+                state=SimpleNamespace(
+                    running=None,
+                    waiting=SimpleNamespace(reason="CrashLoopBackOff", message="waiting"),
+                    terminated=None,
+                ),
+                last_state=SimpleNamespace(
+                    running=None,
+                    waiting=None,
+                    terminated=SimpleNamespace(
+                        exit_code=1,
+                        signal=None,
+                        reason="Error",
+                        message="init failed",
+                        started_at=now,
+                        finished_at=now,
+                    ),
+                ),
+            )
+        ]
+        event_info = extract_actionable_event(_make_event(reason="BackOff"))
+        assert event_info is not None
+        bundle = collect_diagnostics(v1, event_info)
+
+        self.assertIn("init-db", bundle["logs"])
+        self.assertIn("app", bundle["logs"])
+        md = format_markdown_report(bundle)
+        self.assertIn("### Init Container Statuses", md)
+        self.assertIn("### Container: `init-db`", md)
+
+    def test_markdown_escapes_table_cells_and_backtick_fences(self) -> None:
+        bundle = {
+            "incident_id": "20260115T120000Z_default_demo_BackOff",
+            "collected_at": "2026-01-15T12:00:00+00:00",
+            "event": {
+                "namespace": "default",
+                "kind": "Pod",
+                "name": "demo",
+                "reason": "BackOff",
+                "type": "Warning",
+                "count": 2,
+                "message": "line1 | pipe\nline2",
+            },
+            "pod": None,
+            "node": None,
+            "pod_events": [
+                {
+                    "last_timestamp": "2026-01-15T12:00:00+00:00",
+                    "type": "Warning",
+                    "reason": "BackOff",
+                    "count": 2,
+                    "message": "ev | a\nb",
+                }
+            ],
+            "logs": {
+                "app": {
+                    "current": "before\n```\ninside\n```\nafter",
+                    "previous": "(no previous container logs available)",
+                }
+            },
+        }
+        md = format_markdown_report(bundle)
+        self.assertIn("line1 \\| pipe line2", md)
+        self.assertIn("ev \\| a b", md)
+        self.assertIn("````text\nbefore\n```\ninside\n```\nafter\n````", md)
 
 
 class TestHealthServer(unittest.TestCase):
