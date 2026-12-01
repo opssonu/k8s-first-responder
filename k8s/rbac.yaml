@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: first-responder
+  namespace: first-responder
+  labels:
+    app.kubernetes.io/name: k8s-first-responder
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: first-responder-reader
+  labels:
+    app.kubernetes.io/name: k8s-first-responder
+rules:
+  - apiGroups: [""]
+    resources:
+      - events
+      - pods
+      - pods/log
+      - nodes
+    verbs:
+      - get
+      - list
+      - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: first-responder-reader
+  labels:
+    app.kubernetes.io/name: k8s-first-responder
+subjects:
+  - kind: ServiceAccount
+    name: first-responder
+    namespace: first-responder
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: first-responder-reader
