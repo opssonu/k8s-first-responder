@@ -5,6 +5,7 @@
 [![AWS S3](https://img.shields.io/badge/AWS-S3%20Archival-FF9900?style=for-the-badge&logo=amazons3&logoColor=white)](https://aws.amazon.com/s3/)
 [![Terraform](https://img.shields.io/badge/Terraform-IaC-7B42BC?style=for-the-badge&logo=terraform&logoColor=white)](https://www.terraform.io/)
 [![Docker](https://img.shields.io/badge/Docker-Non--Root-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com/)
+[![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI%2FCD-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)](.github/workflows/ci-cd.yml)
 [![Pod Security](https://img.shields.io/badge/Pod%20Security-Restricted-2EA043?style=for-the-badge&logo=linux&logoColor=white)](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
 
 A lightweight, security-hardened Kubernetes operator written in Python that watches cluster `Warning` events in real time, automatically collects diagnostic triage bundles before ephemeral failure context disappears, and persists structured **JSON + Markdown** incident reports locally and to **AWS S3**.
@@ -71,6 +72,9 @@ flowchart LR
 
 ```text
 k8s-first-responder/
+├── .github/
+│   └── workflows/
+│       └── ci-cd.yml        # GitHub Actions CI/CD (Ruff, unittest, kubeconform, Terraform, Trivy, GHCR)
 ├── src/
 │   ├── __init__.py          # Package marker
 │   ├── main.py              # Dual kubeconfig loader, watch loop, filter, TTL cache, /healthz & /readyz, SIGTERM handling
@@ -215,6 +219,19 @@ kubectl -n first-responder create secret generic first-responder-aws-creds \
 > 1. Remove the `secretRef` block from [k8s/deployment.yaml](k8s/deployment.yaml).
 > 2. Attach `k8s-first-responder-s3-put-only` to an IAM Role bound to the `first-responder` `ServiceAccount` via **EKS Pod Identity** or **IRSA (IAM Roles for Service Accounts)**.
 > 3. `boto3` automatically discovers short-lived credentials from the projected service account token.
+
+---
+
+## 🔁 CI/CD Pipeline (GitHub Actions)
+
+Defined in [.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml), the pipeline runs on every pull request, push to `main`, and `v*` release tag with least-privilege `GITHUB_TOKEN` permissions:
+
+| Stage | Job | What It Checks / Does |
+| :---: | :--- | :--- |
+| **1** | 🐍 **Python CI Matrix** | Runs `ruff check` + `unittest` across Python `3.10`, `3.11`, and `3.12`. |
+| **2** | ☸️ **Kubernetes Validation** | Validates all manifests in `k8s/` and `demos/` with `kubeconform -strict`. |
+| **3** | 🏗️ **Terraform Validation** | Runs `terraform fmt -check`, `terraform init -backend=false`, and `terraform validate`. |
+| **4** | 🛡️ **Build, Scan & Publish** | Builds with Docker Buildx, scans with **Trivy** (`CRITICAL`/`HIGH`, ignoring unfixed), and publishes tagged OCI images to **GHCR (`ghcr.io`)** on `main` pushes and `v*` tags. |
 
 ---
 
