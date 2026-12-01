@@ -77,6 +77,8 @@ def format_markdown_report(bundle: dict[str, Any]) -> str:
     pod_events = bundle.get("pod_events") or []
     logs = bundle.get("logs") or {}
 
+    target_label = f"{_escape_md_cell(event.get('kind', 'Unknown'))}/{_escape_md_cell(event.get('name', 'unknown'))}"
+
     lines: list[str] = [
         f"# Incident Report: {event.get('reason', 'Unknown')} — {event.get('name', 'unknown')}",
         "",
@@ -87,7 +89,7 @@ def format_markdown_report(bundle: dict[str, Any]) -> str:
         f"| **Incident ID** | `{_escape_md_cell(incident_id)}` |",
         f"| **Collected At** | `{_escape_md_cell(collected_at)}` |",
         f"| **Namespace** | `{_escape_md_cell(event.get('namespace') or 'cluster')}` |",
-        f"| **Target** | `{_escape_md_cell(event.get('kind', 'Unknown'))}/{_escape_md_cell(event.get('name', 'unknown'))}` |",
+        f"| **Target** | `{target_label}` |",
         f"| **Reason** | `{_escape_md_cell(event.get('reason', 'Unknown'))}` |",
         f"| **Event Type** | `{_escape_md_cell(event.get('type', 'Warning'))}` |",
         f"| **Count** | `{event.get('count', 1)}` |",

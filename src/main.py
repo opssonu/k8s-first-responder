@@ -305,7 +305,7 @@ class HealthServer:
         self._operator = operator
 
         class _Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:  # noqa: N802
+            def do_GET(self) -> None:
                 if self.path == "/healthz":
                     status = 200 if operator.is_alive else 503
                     body = b"ok\n" if status == 200 else b"shutting down\n"
@@ -322,7 +322,7 @@ class HealthServer:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            def log_message(self, format: str, *args: Any) -> None:
                 return
 
         self._server = ThreadingHTTPServer((host, port), _Handler)
@@ -369,7 +369,8 @@ def main() -> int:
     health_port = _env_int("HEALTH_PORT", DEFAULT_HEALTH_PORT)
 
     logger.info(
-        "Starting First-Responder Operator (namespaces=%s, cooldown=%ss, incident_dir=%s, s3_bucket=%s, health_port=%s)",
+        "Starting First-Responder Operator "
+        "(namespaces=%s, cooldown=%ss, incident_dir=%s, s3_bucket=%s, health_port=%s)",
         sorted(watched_namespaces) if watched_namespaces else "ALL",
         cooldown_seconds,
         incident_dir,
